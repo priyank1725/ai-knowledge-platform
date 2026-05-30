@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_tenant_id
 from app.db.database import get_db
 from app.schemas.document import DocumentCreate
+from app.services.embedding_service import EmbeddingService
 from app.services.rule_evaluator import RuleEvaluator
 
 router = APIRouter()
@@ -67,6 +68,26 @@ def store_rule_executions(db: Session, document_id: int, rule_results: list[dict
     )
 
 
+def store_document_embedding(
+    db: Session,
+    document_id: int,
+    tenant_id: int,
+    embedding: str,
+):
+    db.execute(
+        text("""
+        UPDATE documents
+        SET embedding = CAST(:embedding AS vector)
+        WHERE id = :document_id AND tenant_id = :tenant_id
+        """),
+        {
+            "document_id": document_id,
+            "tenant_id": tenant_id,
+            "embedding": embedding,
+        },
+    )
+
+
 @router.post("/documents")
 def create_document(
     payload: DocumentCreate,
@@ -104,6 +125,15 @@ def create_document(
     )
     row = result.fetchone()
     document = row_to_dict(row)
+
+    embedding_service = EmbeddingService()
+    embedding = embedding_service.generate_embedding(payload.content)
+    store_document_embedding(
+        db,
+        document["id"],
+        tenant_id,
+        embedding_service.to_pgvector(embedding),
+    )
 
     evaluator = RuleEvaluator()
     rule_results = []

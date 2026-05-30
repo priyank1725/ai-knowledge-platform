@@ -1,1 +1,1 @@
-sqlalchemy psycopg2-binary python-dotenv fastapi uvicorn
+sqlalchemy psycopg2-binary python-dotenv fastapi uvicorn sentence-transformers
