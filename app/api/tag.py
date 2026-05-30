@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_tenant_id
+from app.api.responses import success_response
 from app.db.database import get_db
 from app.schemas.tag import TagCreate, TagUpdate
 
@@ -30,10 +31,7 @@ def create_tag(
     row = result.fetchone()
     db.commit()
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.get("/tags")
@@ -53,10 +51,7 @@ def list_tags(
 
     tags = [row_to_dict(row) for row in result.fetchall()]
 
-    return {
-        "success": True,
-        "data": tags,
-    }
+    return success_response(tags, {"count": len(tags)})
 
 
 @router.get("/tags/{tag_id}")
@@ -81,10 +76,7 @@ def get_tag(
             detail="Tag not found",
         )
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.put("/tags/{tag_id}")
@@ -113,10 +105,7 @@ def update_tag(
 
     db.commit()
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.delete("/tags/{tag_id}")
@@ -143,10 +132,4 @@ def delete_tag(
 
     db.commit()
 
-    return {
-        "success": True,
-        "data": {
-            "id": row.id,
-            "deleted": True,
-        },
-    }
+    return success_response({"id": row.id, "deleted": True})

@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_tenant_id
+from app.api.responses import success_response
 from app.db.database import get_db
 from app.schemas.rule import RuleCreate, RuleUpdate
 
@@ -35,10 +36,7 @@ def create_rule(
     row = result.fetchone()
     db.commit()
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.get("/rules")
@@ -58,10 +56,7 @@ def list_rules(
 
     rules = [row_to_dict(row) for row in result.fetchall()]
 
-    return {
-        "success": True,
-        "data": rules,
-    }
+    return success_response(rules, {"count": len(rules)})
 
 
 @router.get("/rules/{rule_id}")
@@ -86,10 +81,7 @@ def get_rule(
             detail="Rule not found",
         )
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.put("/rules/{rule_id}")
@@ -126,10 +118,7 @@ def update_rule(
 
     db.commit()
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.delete("/rules/{rule_id}")
@@ -138,6 +127,18 @@ def delete_rule(
     tenant_id: int = Depends(get_tenant_id),
     db: Session = Depends(get_db),
 ):
+    db.execute(
+        text("""
+        DELETE FROM rule_executions
+        WHERE rule_id IN (
+            SELECT id
+            FROM rules
+            WHERE id = :rule_id AND tenant_id = :tenant_id
+        )
+        """),
+        {"rule_id": rule_id, "tenant_id": tenant_id},
+    )
+
     result = db.execute(
         text("""
         DELETE FROM rules
@@ -156,10 +157,4 @@ def delete_rule(
 
     db.commit()
 
-    return {
-        "success": True,
-        "data": {
-            "id": row.id,
-            "deleted": True,
-        },
-    }
+    return success_response({"id": row.id, "deleted": True})

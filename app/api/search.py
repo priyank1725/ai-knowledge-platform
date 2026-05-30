@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_tenant_id
+from app.api.responses import success_response
 from app.db.database import get_db
 from app.services.embedding_service import EmbeddingService
 
@@ -42,7 +43,4 @@ def search_documents(
         for row in result.fetchall()
     ]
 
-    return {
-        "success": True,
-        "data": documents,
-    }
+    return success_response(documents, {"query": q, "count": len(documents)})

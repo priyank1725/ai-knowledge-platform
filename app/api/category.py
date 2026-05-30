@@ -3,6 +3,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_tenant_id
+from app.api.responses import success_response
 from app.db.database import get_db
 from app.schemas.category import CategoryCreate, CategoryUpdate
 
@@ -30,10 +31,7 @@ def create_category(
     row = result.fetchone()
     db.commit()
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.get("/categories")
@@ -53,10 +51,7 @@ def list_categories(
 
     categories = [row_to_dict(row) for row in result.fetchall()]
 
-    return {
-        "success": True,
-        "data": categories,
-    }
+    return success_response(categories, {"count": len(categories)})
 
 
 @router.get("/categories/{category_id}")
@@ -81,10 +76,7 @@ def get_category(
             detail="Category not found",
         )
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.put("/categories/{category_id}")
@@ -113,10 +105,7 @@ def update_category(
 
     db.commit()
 
-    return {
-        "success": True,
-        "data": row_to_dict(row),
-    }
+    return success_response(row_to_dict(row))
 
 
 @router.delete("/categories/{category_id}")
@@ -143,10 +132,4 @@ def delete_category(
 
     db.commit()
 
-    return {
-        "success": True,
-        "data": {
-            "id": row.id,
-            "deleted": True,
-        },
-    }
+    return success_response({"id": row.id, "deleted": True})
