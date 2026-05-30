@@ -1,5 +1,3 @@
-import json
-
 from fastapi import APIRouter, Depends, HTTPException, Path, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -30,7 +28,7 @@ def create_rule(
         {
             "tenant_id": tenant_id,
             "name": payload.name,
-            "conditions": json.dumps(payload.conditions),
+            "conditions": payload.conditions.model_dump_json(),
             "enabled": payload.enabled,
         },
     )
@@ -114,7 +112,7 @@ def update_rule(
             "rule_id": rule_id,
             "tenant_id": tenant_id,
             "name": payload.name,
-            "conditions": json.dumps(payload.conditions),
+            "conditions": payload.conditions.model_dump_json(),
             "enabled": payload.enabled,
         },
     )

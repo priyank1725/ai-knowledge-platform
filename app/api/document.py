@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_tenant_id
 from app.db.database import get_db
 from app.schemas.document import DocumentCreate
+from app.services.rule_evaluator import RuleEvaluator
 
 router = APIRouter()
 
@@ -31,6 +32,39 @@ def category_belongs_to_tenant(db: Session, category_id: int, tenant_id: int) ->
         {"category_id": category_id, "tenant_id": tenant_id},
     )
     return result.fetchone() is not None
+
+
+def get_enabled_rules(db: Session, tenant_id: int):
+    result = db.execute(
+        text("""
+        SELECT id, conditions
+        FROM rules
+        WHERE tenant_id = :tenant_id AND enabled = TRUE
+        ORDER BY id
+        """),
+        {"tenant_id": tenant_id},
+    )
+    return result.fetchall()
+
+
+def store_rule_executions(db: Session, document_id: int, rule_results: list[dict]):
+    if not rule_results:
+        return
+
+    db.execute(
+        text("""
+        INSERT INTO rule_executions(rule_id, document_id, matched)
+        VALUES(:rule_id, :document_id, :matched)
+        """),
+        [
+            {
+                "rule_id": result["rule_id"],
+                "document_id": document_id,
+                "matched": result["matched"],
+            }
+            for result in rule_results
+        ],
+    )
 
 
 @router.post("/documents")
@@ -69,11 +103,22 @@ def create_document(
         },
     )
     row = result.fetchone()
+    document = row_to_dict(row)
+
+    evaluator = RuleEvaluator()
+    rule_results = []
+
+    for rule in get_enabled_rules(db, tenant_id):
+        conditions = rule.conditions if isinstance(rule.conditions, dict) else {}
+        matched = evaluator.evaluate(conditions, document)
+        rule_results.append({"rule_id": rule.id, "matched": matched})
+
+    store_rule_executions(db, document["id"], rule_results)
     db.commit()
 
     return {
         "success": True,
-        "data": row_to_dict(row),
+        "data": document,
     }
 
 
@@ -134,6 +179,18 @@ def delete_document(
     tenant_id: int = Depends(get_tenant_id),
     db: Session = Depends(get_db),
 ):
+    db.execute(
+        text("""
+        DELETE FROM rule_executions
+        WHERE document_id IN (
+            SELECT id
+            FROM documents
+            WHERE id = :document_id AND tenant_id = :tenant_id
+        )
+        """),
+        {"document_id": document_id, "tenant_id": tenant_id},
+    )
+
     result = db.execute(
         text("""
         DELETE FROM documents
