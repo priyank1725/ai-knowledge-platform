@@ -1,8 +1,10 @@
 from sentence_transformers import SentenceTransformer
 
+from app.core.config import settings
+
 
 class EmbeddingService:
-    model_name = "all-MiniLM-L6-v2"
+    model_name = settings.embedding_model
     embedding_dimensions = 384
     _model: SentenceTransformer | None = None
 

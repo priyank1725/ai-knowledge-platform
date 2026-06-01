@@ -8,7 +8,7 @@ The project is intentionally kept assignment-focused: it uses FastAPI, PostgreSQ
 
 The platform supports:
 
-- Multi-tenant resource isolation using the `X-Tenant-Id` request header
+- Multi-tenant resource isolation using JWT bearer tokens
 - CRUD APIs for tenants, documents, categories, tags, and rules
 - Rule evaluation against documents
 - Rule execution tracking
@@ -47,7 +47,7 @@ Errors are returned with the same top-level shape:
 ```text
 Client
   |
-  | HTTP + X-Tenant-Id
+  | HTTP + Authorization: Bearer <token>
   v
 FastAPI Routers
   |
@@ -100,25 +100,32 @@ app/
 
 ## Multi-Tenant Design
 
-Tenant isolation is enforced using the `X-Tenant-Id` HTTP header.
+Tenant isolation is enforced through JWT authentication.
+
+Login requests include a `tenant_id`. The generated JWT stores that `tenant_id`, and tenant-scoped API dependencies derive the active tenant from the bearer token rather than trusting a client-supplied tenant header.
 
 Example:
 
 ```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin","tenant_id":1}' \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['access_token'])")
+
 curl http://127.0.0.1:8000/documents \
-  -H "X-Tenant-Id: 1"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Design details:
 
 - `app/api/dependencies.py` defines `get_tenant_id()`.
-- Missing `X-Tenant-Id` returns `400`.
-- Non-positive tenant IDs return `400`.
+- `get_tenant_id()` validates the JWT and extracts `tenant_id`.
+- Missing or invalid bearer tokens return `401`.
 - Tenant-owned resources are always queried with `tenant_id`.
 - Cross-tenant resource access returns `404`.
 - Documents, categories, tags, rules, jobs, and search are tenant-scoped.
 
-Tenants themselves are global administrative resources and do not require `X-Tenant-Id`.
+Tenants themselves and the login endpoint are global administrative resources and do not require a bearer token.
 
 ## Database Schema Overview
 
@@ -274,6 +281,12 @@ Retry and idempotency:
 
 ## API Endpoints
 
+### Authentication
+
+```text
+POST /auth/login
+```
+
 ### Tenants
 
 ```text
@@ -348,6 +361,26 @@ GET /jobs/{job_id}
 GET /search?q=<query>
 ```
 
+## Environment Variables
+
+The app loads configuration from `.env` using `python-dotenv`.
+
+```text
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ai_platform
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+POSTGRES_DB=ai_platform
+REDIS_URL=redis://localhost:6379/0
+JWT_SECRET=replace-with-a-long-random-secret
+JWT_ALGORITHM=HS256
+JWT_EXPIRE_MINUTES=60
+AUTH_USERNAME=admin
+AUTH_PASSWORD=change-me
+EMBEDDING_MODEL=all-MiniLM-L6-v2
+```
+
+Do not commit production secrets. `.env.example` documents required variables, while `.env` is for local development.
+
 ## Setup Instructions
 
 1. Create and activate a virtual environment:
@@ -360,32 +393,56 @@ source venv/bin/activate
 2. Install dependencies:
 
 ```bash
-pip install -r req.txt
+pip install -r requirements.txt
 ```
 
-3. Ensure PostgreSQL is running.
+3. Create a local environment file:
 
-4. Create the database:
+```bash
+cp .env.example .env
+```
+
+4. Configure environment variables in `.env`:
+
+```text
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/ai_platform
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+POSTGRES_DB=ai_platform
+REDIS_URL=redis://localhost:6379/0
+JWT_SECRET=replace-with-a-long-random-secret
+JWT_ALGORITHM=HS256
+JWT_EXPIRE_MINUTES=60
+AUTH_USERNAME=admin
+AUTH_PASSWORD=change-me
+EMBEDDING_MODEL=all-MiniLM-L6-v2
+```
+
+5. Ensure PostgreSQL is running.
+
+6. Create the database:
 
 ```bash
 createdb ai_platform
 ```
 
-5. Apply the schema:
+7. Apply the schema:
 
 ```bash
 psql -d ai_platform -f app/table.sql
 ```
 
-6. Confirm the database URL in `app/db/database.py`:
+8. Seed sample data:
 
-```python
-DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/ai_platform"
+```bash
+venv/bin/python scripts/seed.py
 ```
 
-Update the username/password if your local PostgreSQL credentials differ.
+The application reads configuration from environment variables through `python-dotenv`.
 
 ## How to Run
+
+### Local
 
 Start the API server:
 
@@ -414,6 +471,52 @@ from app.workers.document_worker import run_forever
 run_forever()
 ```
 
+### Docker
+
+Start PostgreSQL with pgvector, Redis, and the API:
+
+```bash
+docker compose up --build
+```
+
+The compose file starts:
+
+- `db`: PostgreSQL with pgvector
+- `redis`: Redis on port `6379`
+- `api`: FastAPI service on port `8000`
+
+PostgreSQL data is persisted in the `postgres_data` Docker volume. Redis uses a separate `redis_data` volume.
+
+Verify the API is running:
+
+```text
+http://localhost:8000/docs
+```
+
+Verify PostgreSQL starts automatically:
+
+```bash
+docker compose ps db
+```
+
+Verify Redis starts automatically:
+
+```bash
+docker compose ps redis
+```
+
+Seed the Docker database:
+
+```bash
+docker compose exec api python scripts/seed.py
+```
+
+Run one pending document job in Docker:
+
+```bash
+docker compose exec api python -m app.workers.document_worker
+```
+
 ## Example Requests
 
 Create tenants:
@@ -428,12 +531,21 @@ curl -X POST http://127.0.0.1:8000/tenants \
   -d '{"name":"Tenant Two"}'
 ```
 
+Login for Tenant 1:
+
+```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin","tenant_id":1}' \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['access_token'])")
+```
+
 Create a category:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/categories \
   -H "Content-Type: application/json" \
-  -H "X-Tenant-Id: 1" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"name":"Finance"}'
 ```
 
@@ -442,7 +554,7 @@ Create a rule:
 ```bash
 curl -X POST http://127.0.0.1:8000/rules \
   -H "Content-Type: application/json" \
-  -H "X-Tenant-Id: 1" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{
     "name": "Invoice title rule",
     "conditions": {
@@ -459,7 +571,7 @@ Create a document:
 ```bash
 curl -X POST http://127.0.0.1:8000/documents \
   -H "Content-Type: application/json" \
-  -H "X-Tenant-Id: 1" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{
     "title": "April Invoice",
     "content": "Invoice for April services",
@@ -477,31 +589,36 @@ Check job status:
 
 ```bash
 curl http://127.0.0.1:8000/jobs/1 \
-  -H "X-Tenant-Id: 1"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 List documents with filters:
 
 ```bash
 curl "http://127.0.0.1:8000/documents?page=1&limit=10&status=completed&sort_order=desc" \
-  -H "X-Tenant-Id: 1"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Run semantic search:
 
 ```bash
 curl "http://127.0.0.1:8000/search?q=invoice" \
-  -H "X-Tenant-Id: 1"
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Verify tenant isolation:
 
 ```bash
 curl http://127.0.0.1:8000/documents \
-  -H "X-Tenant-Id: 1"
+  -H "Authorization: Bearer $TOKEN"
+
+TENANT_TWO_TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin","tenant_id":2}' \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['access_token'])")
 
 curl http://127.0.0.1:8000/documents \
-  -H "X-Tenant-Id: 2"
+  -H "Authorization: Bearer $TENANT_TWO_TOKEN"
 ```
 
 Tenant 1 and Tenant 2 will only see their own documents.
@@ -509,13 +626,15 @@ Tenant 1 and Tenant 2 will only see their own documents.
 ## Tradeoffs and Design Decisions
 
 - Raw SQL with SQLAlchemy sessions was used because the assignment schema already exists and includes pgvector-specific types.
-- `X-Tenant-Id` is simple and explicit for assignment evaluation. In production, tenant identity would usually come from authenticated user claims.
+- JWT authentication stores `tenant_id` in the token so tenant isolation is derived from authenticated identity instead of a trusted header.
+- A simple environment-backed username/password login is used because there is no users table in the assignment schema.
 - The worker uses the database as a queue to avoid Redis/Celery complexity.
 - `FOR UPDATE SKIP LOCKED` prevents duplicate processing across concurrent workers.
 - Rule execution rows are deleted and reinserted during processing retries to keep processing idempotent.
 - Embedding generation is synchronous inside the worker. This keeps the implementation simple while moving expensive work out of the request/response path.
 - The first embedding generation may download/cache the Sentence Transformer model, depending on the local environment.
 - Search uses cosine distance with pgvector and returns `1 - distance` as a similarity score.
-- The implementation does not include authentication, authorization, migrations, Docker, or production observability because the focus is backend feature completeness.
+- Docker support is included for local evaluation, but production deployment would need stronger secret management and image hardening.
+- The implementation does not include migrations or production observability because the focus is backend feature completeness.
 - Jobs stuck in `processing` after a worker crash are not automatically recovered. A production system would add a timeout or heartbeat-based requeue mechanism.
 - There is no database-level unique constraint on `jobs.document_id`; the current API creates one job per document, but production requeue flows should enforce this constraint.

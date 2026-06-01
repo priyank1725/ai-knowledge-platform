@@ -1,6 +1,7 @@
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from app.api.auth import router as auth_router
 from app.api.category import router as category_router
 from app.api.document import router as document_router
 from app.api.job import router as job_router
@@ -12,6 +13,7 @@ from app.api.responses import success_response
 
 app = FastAPI()
 
+app.include_router(auth_router)
 app.include_router(category_router)
 app.include_router(document_router)
 app.include_router(job_router)
