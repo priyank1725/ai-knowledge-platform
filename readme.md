@@ -1,3 +1,14 @@
+# Quick Start
+
+1. cp .env.example .env
+2. docker-compose up --build
+3. Open http://localhost:8000/docs
+4. Run seed:
+   docker exec -it ai-knowledge-platform_api_1 \
+   env PYTHONPATH=/app python scripts/seed.py
+5. Login and test APIs
+
+
 # AI Knowledge Platform
 
 A FastAPI-based multi-tenant AI knowledge platform for storing documents, organizing them with categories and tags, evaluating tenant-defined rules, generating embeddings with Sentence Transformers, and performing semantic search with PostgreSQL pgvector.
